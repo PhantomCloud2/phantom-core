@@ -252,3 +252,36 @@ func Restart(in *pb.StartRequest) (*pb.CoreInfoResponse, error) {
 
 	return resp, gErr
 }
+
+func Reload(in *pb.StartRequest) (*pb.CoreInfoResponse, error) {
+	defer DeferPanicToError("reload", func(err error) {
+		Log(pb.LogLevel_FATAL, pb.LogType_CORE, err.Error())
+		StopAndAlert(pb.MessageType_UNEXPECTED_ERROR, err.Error())
+	})
+
+	log.Debug("[Service] Reloading")
+
+	if CoreState != pb.CoreState_STARTED {
+		return &pb.CoreInfoResponse{
+			CoreState:   CoreState,
+			MessageType: pb.MessageType_INSTANCE_NOT_STARTED,
+			Message:     "instance is not started",
+		}, errors.New("instance not started")
+	}
+
+	if oldCommandServer == nil || !in.GetEnableOldCommandServer() {
+		return Restart(in)
+	}
+
+	content := in.GetConfigContent()
+	if err := oldCommandServer.StartOrReloadService(content, &libbox.OverrideOptions{}); err != nil {
+		Log(pb.LogLevel_FATAL, pb.LogType_CORE, err.Error())
+		resp := SetCoreStatus(pb.CoreState_STOPPED, pb.MessageType_START_SERVICE, err.Error())
+		StopAndAlert(pb.MessageType_UNEXPECTED_ERROR, err.Error())
+		return resp, err
+	}
+
+	lastConfigContent = content
+	resp := SetCoreStatus(pb.CoreState_STARTED, pb.MessageType_EMPTY, "")
+	return resp, nil
+}

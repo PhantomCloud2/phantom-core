@@ -63,6 +63,16 @@ func restart(config *C.char, disableMemoryLimit bool) (CErr *C.char) {
 	return emptyOrErrorC(err)
 }
 
+//export reload
+func reload(config *C.char, disableMemoryLimit bool) (CErr *C.char) {
+	_, err := v2.Reload(&pb.StartRequest{
+		ConfigContent:          C.GoString(config),
+		EnableOldCommandServer: true,
+		DisableMemoryLimit:     disableMemoryLimit,
+	})
+	return emptyOrErrorC(err)
+}
+
 //export startCommandClient
 func startCommandClient(command C.int, port C.longlong) *C.char {
 	err := v2.StartCommand(int32(command), int64(port))
