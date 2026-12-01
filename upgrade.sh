@@ -2,7 +2,7 @@
 
 set -e
 
-current=v1.14.6
+current=v1.14.7
 next=$1
 
 if [ -z "$next" ]; then
