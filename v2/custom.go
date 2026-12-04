@@ -11,6 +11,7 @@ import (
 	pb "internal-libcore/corerpc"
 	"github.com/sagernet/sing-box/experimental/libbox"
 	"github.com/sagernet/sing-box/log"
+	"github.com/zijiren233/gwst/compat"
 )
 
 var (
@@ -34,6 +35,7 @@ func StopAndAlert(msgType pb.MessageType, message string) {
 		oldCommandServer.Close()
 		oldCommandServer = nil
 	}
+	compat.CloseAllTransports()
 
 	if useFlutterBridge {
 		alert := msgType.String()
@@ -193,6 +195,7 @@ func Stop() (*pb.CoreInfoResponse, error) {
 	}
 
 	SetCoreStatus(pb.CoreState_STOPPING, pb.MessageType_EMPTY, "")
+	defer compat.CloseAllTransports()
 
 	if oldCommandServer != nil {
 		err := oldCommandServer.CloseService()

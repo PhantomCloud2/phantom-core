@@ -7,6 +7,7 @@ require (
 	github.com/sagernet/sing v0.9.7-0.20261130041537-fdbcdfd4788f
 	github.com/sagernet/sing-box v0.0.0
 	github.com/sagernet/sing-tun v0.9.7-0.20261130044644-dcdf1d3ba7de
+	github.com/zijiren233/gwst v0.5.9-0.20260402142404-8473079ab393
 	google.golang.org/grpc v1.79.1
 	google.golang.org/protobuf v1.36.11
 )
@@ -57,7 +58,7 @@ require (
 	filippo.io/age v1.3.1 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/RyuaNerin/go-krypto v1.3.0 // indirect
-	github.com/aegis-aead/go-libaegis v0.2.13 // indirect
+	github.com/aegis-aead/go-libaegis v0.2.14 // indirect
 	github.com/ajg/form v1.5.1 // indirect
 	github.com/anchore/go-lzo v0.1.0 // indirect
 	github.com/andybalholm/brotli v1.2.0 // indirect
@@ -114,7 +115,7 @@ require (
 	github.com/pires/go-proxyproto v0.8.1 // indirect
 	github.com/pkg/sftp v1.13.10 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/refraction-networking/utls v1.8.0 // indirect
+	github.com/refraction-networking/utls v1.8.1 // indirect
 	github.com/sagernet/bbolt v0.0.0-20261124060517-2ab7bd6d2bff // indirect
 	github.com/sagernet/cronet-go v0.0.0-20261126083600-ccefd17767e7 // indirect
 	github.com/sagernet/cronet-go/all v0.0.0-20261126083600-ccefd17767e7 // indirect
@@ -176,7 +177,6 @@ require (
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
 	github.com/zijiren233/gencontainer v0.0.0-20250117072502-9e882446f52f // indirect
-	github.com/zijiren233/gwst v0.5.9-0.20260402142404-8473079ab393 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.27.1 // indirect
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba // indirect
@@ -198,5 +198,5 @@ require (
 
 replace (
 	github.com/sagernet/sing-box => ./core
-	github.com/zijiren233/gwst => github.com/Nanocloub/gwst v0.5.9-0.20260404152258-79d1d5892e6e
+	github.com/zijiren233/gwst => github.com/Nanocloub/gwst v0.5.13
 )

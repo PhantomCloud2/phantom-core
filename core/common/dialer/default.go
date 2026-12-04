@@ -245,6 +245,8 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 	}
 	tcpDialer4 := tfo.Dialer{Dialer: dialer4, DisableTFO: !options.TCPFastOpen}
 	tcpDialer6 := tfo.Dialer{Dialer: dialer6, DisableTFO: !options.TCPFastOpen}
+	tunnelListener := buildTunnelListenConfig(listener, autoDetectBindFunc, networkManager)
+
 	defaultDialer := &DefaultDialer{
 		dialer4:                tcpDialer4,
 		dialer6:                tcpDialer6,
@@ -268,10 +270,25 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		fallbackNetworkType:    fallbackNetworkType,
 		networkFallbackDelay:   networkFallbackDelay,
 
-		tunnelDialer: newTunnelDialer(options.Tunnel, &dialer, &listener),
+		tunnelDialer: newTunnelDialer(options.Tunnel, &dialer, &tunnelListener),
 	}
 	defaultDialer.canUseNetworkStrategy.Store(true)
 	return defaultDialer, nil
+}
+
+func buildTunnelListenConfig(base net.ListenConfig, autoDetectBindFunc control.Func, networkManager adapter.NetworkManager) net.ListenConfig {
+	tunnelListener := base
+	if autoDetectBindFunc != nil && (networkManager == nil || networkManager.AutoRedirectOutputMark() == 0) {
+		tunnelListener.Control = control.Append(tunnelListener.Control, func(network, address string, conn syscall.RawConn) error {
+			err := autoDetectBindFunc(network, address, conn)
+			if C.IsDarwin && network == "udp6" && address == "" {
+				// Dual-stack UDP sockets on Darwin also carry IPv4-mapped packets; bind IP_BOUND_IF best-effort.
+				_ = autoDetectBindFunc("udp4", address, conn)
+			}
+			return err
+		})
+	}
+	return tunnelListener
 }
 
 func newTunnelDialer(options option.Tunnel, dialer *net.Dialer, listenConfig *net.ListenConfig) *compat.Dialer {
