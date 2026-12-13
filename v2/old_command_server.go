@@ -26,6 +26,7 @@ func (csh *CommandServerHandler) ServiceReload() error {
 	err := oldCommandServer.StartOrReloadService(lastConfigContent, &libbox.OverrideOptions{})
 	if err != nil {
 		SetCoreStatus(pb.CoreState_STOPPED, pb.MessageType_START_SERVICE, err.Error())
+		cleanupStaleWinTunAdapters(true)
 		return err
 	}
 

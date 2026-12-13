@@ -36,6 +36,7 @@ func StopAndAlert(msgType pb.MessageType, message string) {
 		oldCommandServer = nil
 	}
 	compat.CloseAllTransports()
+	cleanupStaleWinTunAdapters(true)
 
 	if useFlutterBridge {
 		alert := msgType.String()
@@ -79,6 +80,7 @@ func Start(in *pb.StartRequest) (*pb.CoreInfoResponse, error) {
 
 func StartService(in *pb.StartRequest) (*pb.CoreInfoResponse, error) {
 	Log(pb.LogLevel_DEBUG, pb.LogType_CORE, "Starting Core Service")
+	cleanupStaleWinTunAdapters(false)
 
 	content := in.GetConfigContent()
 
@@ -196,6 +198,7 @@ func Stop() (*pb.CoreInfoResponse, error) {
 
 	SetCoreStatus(pb.CoreState_STOPPING, pb.MessageType_EMPTY, "")
 	defer compat.CloseAllTransports()
+	defer cleanupStaleWinTunAdapters(false)
 
 	if oldCommandServer != nil {
 		err := oldCommandServer.CloseService()
