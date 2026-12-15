@@ -12,8 +12,8 @@ endif
 
 TAGS=with_quic,with_utls,with_grpc,with_conntrack,with_clash_api
 IOS_ADD_TAGS=with_dhcp,with_low_memory,with_purego
-DARWIN_ADD_TAGS=with_dhcp
-WINDOWS_ADD_TAGS=with_purego
+DARWIN_ADD_TAGS=with_dhcp,with_gvisor
+WINDOWS_ADD_TAGS=with_purego,with_gvisor
 LINUX_ADD_TAGS=with_purego
 
 GOMODCACHE=$(shell go env GOMODCACHE)
