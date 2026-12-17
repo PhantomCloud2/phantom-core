@@ -15,9 +15,6 @@ func TestWinTunCleanupHelpers(t *testing.T) {
 	if matchesWinTunDesc("WireGuard Tunnel", "internal Tunnel") {
 		t.Fatalf("did not expect WireGuard Tunnel to match")
 	}
-	if got := composeWinNetLUID(53, 0x123456); got != 0x0035_123456_000000 {
-		t.Fatalf("composeWinNetLUID = 0x%016x", got)
-	}
 }
 
 func TestShouldRemoveStaleWinTun(t *testing.T) {
@@ -28,76 +25,54 @@ func TestShouldRemoveStaleWinTun(t *testing.T) {
 		friendly   string
 		present    bool
 		hasProblem bool
-		hasTable   bool
-		found      bool
-		operStatus uint32
 		want       bool
 	}{
 		{
-			name:       "keeps live adapter with OperStatus Up",
-			desc:       expected,
-			present:    true,
-			hasTable:   true,
-			found:      true,
-			operStatus: winIfOperStatusUp,
-			want:       false,
-		},
-		{
-			name:       "ignores unrelated adapter",
+			name:       "ignores unrelated adapter even if phantom and broken",
 			desc:       "WireGuard Tunnel",
 			present:    false,
 			hasProblem: true,
-			hasTable:   true,
-			found:      true,
-			operStatus: 2,
 			want:       false,
 		},
 		{
-			name:       "removes disconnected stale internal Tunnel",
-			desc:       expected,
-			friendly:   expected,
-			present:    true,
-			hasTable:   true,
-			found:      true,
-			operStatus: 2,
-			want:       true,
-		},
-		{
-			name:     "removes unattached present stub when adapter table available",
+			name:     "keeps healthy present adapter matched by desc and friendly",
 			desc:     expected,
+			friendly: expected,
 			present:  true,
-			hasTable: true,
-			found:    false,
-			want:     true,
+			want:     false,
 		},
 		{
-			name:       "removes phantom or problem devnode even without table",
+			name:       "removes phantom devnode",
 			desc:       expected,
 			present:    false,
 			hasProblem: false,
-			hasTable:   false,
 			want:       true,
 		},
 		{
-			name:       "removes broken present devnode even without table",
+			name:       "removes broken present devnode",
 			desc:       expected,
 			present:    true,
 			hasProblem: true,
-			hasTable:   false,
 			want:       true,
 		},
 		{
-			name:     "keeps healthy present adapter when adapter table unavailable",
-			desc:     expected,
-			present:  true,
-			hasTable: false,
-			want:     false,
+			name:     "removes INF-prefixed phantom devnode",
+			desc:     "@oem12.inf,%desc%;internal Tunnel",
+			present:  false,
+			want:     true,
+		},
+		{
+			name:       "removes broken devnode matched only by friendly name",
+			friendly:   expected,
+			present:    true,
+			hasProblem: true,
+			want:       true,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := shouldRemoveStaleWinTun(expected, tc.desc, tc.friendly, tc.present, tc.hasProblem, tc.hasTable, tc.found, tc.operStatus)
+			got := shouldRemoveStaleWinTun(expected, tc.desc, tc.friendly, tc.present, tc.hasProblem)
 			if got != tc.want {
 				t.Fatalf("shouldRemoveStaleWinTun = %v, want %v", got, tc.want)
 			}

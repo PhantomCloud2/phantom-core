@@ -198,13 +198,15 @@ func Stop() (*pb.CoreInfoResponse, error) {
 
 	SetCoreStatus(pb.CoreState_STOPPING, pb.MessageType_EMPTY, "")
 	defer compat.CloseAllTransports()
-	defer cleanupStaleWinTunAdapters(false)
 
+	// Normal stop must not force-remove Wintun adapters: WintunCloseAdapter already
+	// removes the adapter synchronously. Only sweep orphans when closing failed.
 	if oldCommandServer != nil {
 		err := oldCommandServer.CloseService()
 		oldCommandServer.Close()
 		oldCommandServer = nil
 		if err != nil {
+			cleanupStaleWinTunAdapters(true)
 			resp := SetCoreStatus(pb.CoreState_STOPPED, pb.MessageType_UNEXPECTED_ERROR, err.Error())
 			return resp, errors.New("error while stopping the service")
 		}
@@ -212,6 +214,7 @@ func Stop() (*pb.CoreInfoResponse, error) {
 		err := Box.Close()
 		Box = nil
 		if err != nil {
+			cleanupStaleWinTunAdapters(true)
 			resp := SetCoreStatus(pb.CoreState_STOPPED, pb.MessageType_UNEXPECTED_ERROR, err.Error())
 			return resp, errors.New("error while stopping the service")
 		}
