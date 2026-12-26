@@ -153,6 +153,7 @@ func (s *URLTest) PerformUpdateCheck() {
 	if s.group.performUpdateCheck() {
 		s.group.history.NotifyUpdated()
 	}
+	s.group.scheduleRecheckIfAllDown()
 }
 
 func (s *URLTest) InterfaceUpdated(ctx context.Context) {
@@ -223,6 +224,12 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 	return nil, err
 }
 
+const (
+	defaultActiveProbeInterval = 45 * time.Second
+	defaultActiveProbeTimeout  = 5 * time.Second
+	defaultActiveProbeRetry    = 2 * time.Second
+)
+
 type URLTestGroup struct {
 	ctx                          context.Context
 	outbound                     adapter.OutboundManager
@@ -236,12 +243,20 @@ type URLTestGroup struct {
 	idleTimeout                  time.Duration
 	history                      *urltest.HistoryStorage
 	checking                     atomic.Bool
+	pendingForceCheck            atomic.Bool
 	selectedOutboundTCP          common.TypedValue[adapter.Outbound]
 	selectedOutboundUDP          common.TypedValue[adapter.Outbound]
+	tcpFallbackWarned            bool
 	interruptGroup               *interrupt.Group
 	interruptExternalConnections bool
 	access                       sync.Mutex
 	updateAccess                 sync.Mutex
+	recheckAccess                sync.Mutex
+	recheckTimer                 *time.Timer
+	recheckAttempt               int
+	recheckDelayFn               func(int) time.Duration
+	activeProbeRetry             time.Duration
+	lastFullCheck                common.TypedValue[time.Time]
 	ticker                       *time.Ticker
 	close                        chan struct{}
 	started                      atomic.Bool
@@ -304,10 +319,18 @@ func (g *URLTestGroup) Touch() {
 		g.lastActive.Store(time.Now())
 		return
 	}
-	ticker := time.NewTicker(g.interval)
+	tickInterval := g.tickInterval()
+	ticker := time.NewTicker(tickInterval)
 	g.ticker = ticker
-	g.pauseCallback = pause.RegisterTicker(g.pause, ticker, g.interval, nil)
+	g.pauseCallback = pause.RegisterTicker(g.pause, ticker, tickInterval, nil)
 	go g.loopCheck(ticker, g.close)
+}
+
+func (g *URLTestGroup) tickInterval() time.Duration {
+	if g.interval > defaultActiveProbeInterval {
+		return defaultActiveProbeInterval
+	}
+	return g.interval
 }
 
 func (g *URLTestGroup) Close() error {
@@ -316,6 +339,7 @@ func (g *URLTestGroup) Close() error {
 	if g.closed.Swap(true) {
 		return nil
 	}
+	g.resetRecheck()
 	if g.ticker != nil {
 		g.ticker.Stop()
 		g.ticker = nil
@@ -416,7 +440,84 @@ func (g *URLTestGroup) loopCheck(ticker *time.Ticker, closeChan <-chan struct{})
 			g.access.Unlock()
 			return
 		}
-		g.CheckOutbounds(g.ctx, false)
+		if g.interval <= defaultActiveProbeInterval || time.Since(g.lastFullCheck.Load()) >= g.interval*9/10 {
+			g.CheckOutbounds(g.ctx, false)
+		} else {
+			g.probeSelectedOutbound(g.ctx)
+		}
+	}
+}
+
+func (g *URLTestGroup) canActiveProbe() bool {
+	return !g.closed.Load() && !g.checking.Load() && (g.pause == nil || (!g.pause.IsDevicePaused() && !g.pause.IsNetworkPaused()))
+}
+
+func (g *URLTestGroup) probeOutboundOnce(ctx context.Context, detour adapter.Outbound) error {
+	testCtx, cancel := context.WithTimeout(ctx, defaultActiveProbeTimeout)
+	defer cancel()
+	errChan := make(chan error, 1)
+	go func() {
+		_, err := urltest.URLTest(testCtx, g.link, detour)
+		errChan <- err
+	}()
+	select {
+	case err := <-errChan:
+		return err
+	case <-testCtx.Done():
+		return testCtx.Err()
+	case <-g.close:
+		return net.ErrClosed
+	}
+}
+
+func (g *URLTestGroup) probeSelectedOutbound(ctx context.Context) {
+	if !g.canActiveProbe() {
+		return
+	}
+	selected := g.selectedOutboundTCP.Load()
+	if selected == nil {
+		return
+	}
+	tag := RealTag(selected, N.NetworkTCP)
+	if tag == "" || g.history.LoadURLTestHistory(tag) == nil {
+		return
+	}
+	if g.probeOutboundOnce(ctx, selected) == nil {
+		return
+	}
+	retryDelay := g.activeProbeRetry
+	if retryDelay <= 0 {
+		retryDelay = defaultActiveProbeRetry
+	}
+	retryTimer := time.NewTimer(retryDelay)
+	select {
+	case <-retryTimer.C:
+	case <-ctx.Done():
+		retryTimer.Stop()
+		return
+	case <-g.close:
+		retryTimer.Stop()
+		return
+	}
+	if !g.canActiveProbe() {
+		return
+	}
+	if g.selectedOutboundTCP.Load() != selected || RealTag(selected, N.NetworkTCP) != tag {
+		return
+	}
+	if err := g.probeOutboundOnce(ctx, selected); err != nil {
+		if !g.canActiveProbe() || ctx.Err() != nil {
+			return
+		}
+		if g.selectedOutboundTCP.Load() != selected || RealTag(selected, N.NetworkTCP) != tag {
+			return
+		}
+		g.logger.Warn("urltest: active outbound ", tag, " probe failed twice: ", err)
+		g.history.DeleteURLTestHistory(tag)
+		if g.performUpdateCheck() {
+			g.history.NotifyUpdated()
+		}
+		g.scheduleRecheckIfAllDown()
 	}
 }
 
@@ -428,14 +529,89 @@ func (g *URLTestGroup) URLTest(ctx context.Context) (map[string]uint16, error) {
 	return g.urlTest(ctx, true)
 }
 
+func recheckDelay(attempt int) time.Duration {
+	d := 3 * time.Second << min(attempt, 5)
+	return min(d, time.Minute)
+}
+
+func (g *URLTestGroup) hasAnyHistory() bool {
+	for _, detour := range g.outbounds {
+		if g.history.LoadURLTestHistory(RealTag(detour, N.NetworkTCP)) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *URLTestGroup) resetRecheck() {
+	g.recheckAccess.Lock()
+	defer g.recheckAccess.Unlock()
+	if g.recheckTimer != nil {
+		g.recheckTimer.Stop()
+		g.recheckTimer = nil
+	}
+	g.recheckAttempt = 0
+}
+
+func (g *URLTestGroup) scheduleRecheckIfAllDown() {
+	if g.closed.Load() || (g.pause != nil && (g.pause.IsDevicePaused() || g.pause.IsNetworkPaused())) {
+		return
+	}
+	g.recheckAccess.Lock()
+	defer g.recheckAccess.Unlock()
+	if g.hasAnyHistory() || time.Since(g.lastActive.Load()) > g.idleTimeout {
+		if g.recheckTimer != nil {
+			g.recheckTimer.Stop()
+			g.recheckTimer = nil
+		}
+		g.recheckAttempt = 0
+		return
+	}
+	if g.recheckTimer != nil {
+		return
+	}
+	delayFn := g.recheckDelayFn
+	if delayFn == nil {
+		delayFn = recheckDelay
+	}
+	delay := delayFn(g.recheckAttempt)
+	g.recheckAttempt++
+	g.recheckTimer = time.AfterFunc(delay, func() {
+		g.recheckAccess.Lock()
+		g.recheckTimer = nil
+		g.recheckAccess.Unlock()
+		if !g.closed.Load() {
+			g.CheckOutbounds(g.ctx, false)
+		}
+	})
+}
+
 func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint16, error) {
+	if force {
+		g.resetRecheck()
+	}
 	if g.checking.Swap(true) {
+		if force {
+			g.pendingForceCheck.Store(true)
+		}
 		return make(map[string]uint16), nil
 	}
-	defer g.checking.Store(false)
-	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
+	defer func() {
+		g.checking.Store(false)
+		if !g.closed.Load() && (g.pause == nil || (!g.pause.IsDevicePaused() && !g.pause.IsNetworkPaused())) && g.pendingForceCheck.Swap(false) {
+			go g.CheckOutbounds(g.ctx, true)
+		}
+	}()
+	startTime := time.Now()
+	// 新鲜度阈值略小于 ticker 周期，避免 tick 因 history 时间戳抖动被整轮跳过（实际周期 2×interval）
+	freshInterval := g.interval * 9 / 10
+	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, freshInterval, force)
+	if ctx.Err() == nil {
+		g.lastFullCheck.Store(startTime)
+	}
 	g.performUpdateCheck()
 	g.history.NotifyUpdated()
+	g.scheduleRecheckIfAllDown()
 	return result, nil
 }
 
@@ -558,16 +734,28 @@ func (g *URLTestGroup) performUpdateCheck() bool {
 		selected bool
 	)
 	selectedOutboundTCP := g.selectedOutboundTCP.Load()
-	if outbound, _ := g.Select(N.NetworkTCP); outbound != nil && outbound != selectedOutboundTCP {
-		if selectedOutboundTCP != nil {
-			updated = true
+	if outbound, healthy := g.Select(N.NetworkTCP); outbound != nil {
+		if !healthy {
+			if !g.tcpFallbackWarned || outbound != selectedOutboundTCP {
+				g.logger.Warn("urltest: no healthy tcp outbound, fallback to ", outbound.Tag())
+				g.tcpFallbackWarned = true
+			}
+		} else {
+			g.tcpFallbackWarned = false
 		}
-		g.selectedOutboundTCP.Store(outbound)
-		selected = true
+		if outbound != selectedOutboundTCP {
+			if selectedOutboundTCP != nil {
+				g.logger.Info("urltest: tcp ", selectedOutboundTCP.Tag(), " -> ", outbound.Tag())
+				updated = true
+			}
+			g.selectedOutboundTCP.Store(outbound)
+			selected = true
+		}
 	}
 	selectedOutboundUDP := g.selectedOutboundUDP.Load()
 	if outbound, _ := g.Select(N.NetworkUDP); outbound != nil && outbound != selectedOutboundUDP {
 		if selectedOutboundUDP != nil {
+			g.logger.Info("urltest: udp ", selectedOutboundUDP.Tag(), " -> ", outbound.Tag())
 			updated = true
 		}
 		g.selectedOutboundUDP.Store(outbound)

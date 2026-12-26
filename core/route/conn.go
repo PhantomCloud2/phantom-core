@@ -356,9 +356,10 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 	sourceReader, readCounters := N.UnwrapCountReader(source, nil)
 	destinationWriter, writeCounters := N.UnwrapCountWriter(destination, nil)
 	var (
-		payload   *buf.Buffer
-		sourceEOF bool
-		err       error
+		payload     *buf.Buffer
+		sourceEOF   bool
+		writeFailed bool
+		err         error
 	)
 	if cachedReader, ok := sourceReader.(N.CachedReader); ok {
 		payload = cachedReader.ReadCached()
@@ -396,12 +397,19 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 			}
 			return false, sourceEOF
 		}
+		writeFailed = true
 	default:
 		_ = destination.SetWriteDeadline(time.Now().Add(C.ReadPayloadTimeout))
 		_, err = destinationWriter.Write(nil)
 		_ = destination.SetWriteDeadline(time.Time{})
 		if err == nil || E.IsMulti(err, os.ErrInvalid, context.DeadlineExceeded, io.EOF) || E.IsTimeout(err) {
 			return false, sourceEOF
+		}
+		writeFailed = true
+	}
+	if writeFailed && !direction {
+		if metadata := adapter.ContextFrom(ctx); metadata != nil {
+			m.deleteURLTestHistory(metadata.OutboundChain, err)
 		}
 	}
 	if !done.Swap(true) {
