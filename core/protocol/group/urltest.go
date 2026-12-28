@@ -612,6 +612,11 @@ func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint
 	g.performUpdateCheck()
 	g.history.NotifyUpdated()
 	g.scheduleRecheckIfAllDown()
+	g.access.Lock()
+	if g.ticker != nil && (g.pause == nil || !g.pause.IsPaused()) {
+		g.ticker.Reset(g.tickInterval())
+	}
+	g.access.Unlock()
 	return result, nil
 }
 
