@@ -1,6 +1,6 @@
 module internal-libcore
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/sagernet/gomobile v0.1.12

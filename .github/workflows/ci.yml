@@ -10,6 +10,7 @@ on:
       - "docs/**"
       - ".github/**"
       - "!.github/workflows/ci.yml"
+      - "!.github/workflows/build.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
